@@ -52,7 +52,7 @@ defmodule Cucumber.MixProject do
   defp deps do
     [
       {:nimble_parsec, "~> 1.4"},
-      {:igniter, "~> 0.8.3 or ~> 0.9.0", optional: true},
+      {:igniter, "~> 0.8", optional: true},
       {:ex_doc, "~> 0.40.4", only: :dev, runtime: false},
       {:credo, "~> 1.7", only: [:dev, :test], runtime: false},
       {:mix_test_watch, "~> 1.0", only: [:dev, :test], runtime: false}
