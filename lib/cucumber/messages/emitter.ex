@@ -117,7 +117,10 @@ defmodule Cucumber.Messages.Emitter do
   end
 
   defp hook_envelopes(hooks, next_id, prefix) do
-    Enum.map_reduce(hooks, next_id, fn {type, tag, name, ref}, id ->
+    # Messages has no around-step hook type. Its outcome belongs to the pickle step.
+    hooks
+    |> Enum.reject(&match?({:around_step, _, _, _}, &1))
+    |> Enum.map_reduce(next_id, fn {type, tag, name, ref}, id ->
       {{ref, Messages.hook(prefix <> Integer.to_string(id), type, tag, name, hook_source(ref))},
        id + 1}
     end)

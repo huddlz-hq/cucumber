@@ -2,11 +2,7 @@ defmodule Cucumber.CompiledRuntime do
   @moduledoc false
 
   @type key :: {{module(), atom(), pos_integer()}, pos_integer()}
-  @type data :: %{
-          step_registry: Cucumber.StepRegistry.t(),
-          hooks: [Cucumber.Hooks.hook()],
-          step_wrapper: term()
-        }
+  @type data :: %{step_registry: Cucumber.StepRegistry.t(), hooks: [Cucumber.Hooks.hook()]}
 
   # Only the coordinator for this scope writes. Give each compilation a
   # separate slot so joining a run never replaces a snapshot in active use.

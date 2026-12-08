@@ -143,70 +143,86 @@ after_step "@traced", context do
 end
 ```
 
-### Step Wrapper
+### Around a step
 
-Hooks can't run code *around* a step. For that, configure a function that
-wraps every executed step, e.g. to run each Gherkin step inside a tracer's
-or test framework's own step (such as playwright_ex's `Playwright.Test.step/2`):
+`around_step` runs between `before_step` and `after_step`, around the
+matched step body. It receives the same context as the body. The first
+matching hook (module order, then definition order) is outermost.
+Background steps and each step executed on a retry follow the same order.
+
+Call `run.()` exactly once, synchronously in the test process. It returns
+the updated context or `{:halted, status, reason, context}`, or raises if
+the step fails. The hook's return value is ignored. Rescuing a step error
+doesn't turn it into a pass. A missing, repeated, or wrong-process call
+fails the attempt without retrying.
+
+#### Playwright example
+
+This example uses `playwright_ex` and the `case_template` option from
+[PR #84](https://github.com/huddlz-hq/cucumber/pull/84). Include both
+changes in the Cucumber dependency. Add this test dependency to `mix.exs`:
 
 ```elixir
-# config/test.exs
-config :cucumber, step_wrapper: {MyApp.CucumberSteps, :wrap}
+{:playwright, github: "ftes/playwright_ex", ref: "a23abea265afa1e926fa18ce01bbbde6798bed5e", only: :test}
+```
 
-defmodule MyApp.CucumberSteps do
-  def wrap(step, _context, run) do
-    MyTracer.span("#{step.keyword} #{step.text}", run)
+Run `mix deps.get` and `MIX_ENV=test mix playwright.install chromium`.
+Start ExUnit in `test/test_helper.exs`. In `test/checkout_test.exs`, call
+`Cucumber.compile_features!(case_template: Playwright.Case)` to register
+the Playwright test and provide its `page` fixture. Use `@ui` for the
+feature tag: `@browser` would overwrite Playwright's `browser` fixture.
+
+```elixir
+# test/features/support/report.exs
+defmodule ReportHooks do
+  use Cucumber.Hooks
+  require Playwright.Test
+
+  around_step "@ui", %{step: step}, run do
+    Playwright.Test.step("#{step.keyword} #{step.text}", run)
   end
 end
 ```
 
-The function receives the step (`%{keyword: _, text: _, line: _}`, with
-the 1-based line in the feature file), the step's context (attachments
-recorded from it belong to the step), and `run`, a zero-arity function
-that runs the step, its step hooks included. Call `run` exactly once, in
-the wrapper's own process (`Playwright.Test.step/2` does), and let its
-raise propagate. `run` returns:
-
-- for a passed step, the updated context (a map);
-- for a pending or skipped step,
-  `{:halted, :pending | :skipped, reason, context}`;
-- for a failed, undefined or ambiguous step, nothing: it raises the
-  step's final error (a `Cucumber.StepError` or
-  `Cucumber.AmbiguousStepError`).
-
-The wrapper's return value is ignored: the step's outcome is what `run`
-recorded. A wrapper that doesn't call `run`, calls it twice (the second
-call raises) or from another process (it raises there), or raises before
-`run` or after `run` returned, fails the step with a
-`Cucumber.StepWrapperError`. Its `:cause` holds the wrapper's own raise,
-if any. A scenario failing on a contract break (no `run`, `run` twice or
-from another process, run's state lost) is never retried; one failing on a
-raise, exit or throw from the wrapper is retried like its cause would be. A wrapper function that isn't defined fails
-every scenario with an `ArgumentError`. Call `run` in the wrapper's own
-process: from a linked one (`Task.async`, `spawn_link`) it crashes the test
-with that process's exit instead of a `StepWrapperError`.
-Calling `run` a second time after it raised reports a `StepWrapperError`
-("called run more than once"), which hides the step's own error; that
-contract break is never retried.
-The wrapper's `context` is the one from before the step's arguments are
-added: no `:args`, datatable or docstring yet. Use `step.text`.
-
-`after_step` hooks run inside `run`, so they see the step's own status: a
-wrapper that raises after `run` returned fails a step they saw as passed.
-
-Background steps are wrapped too. Steps that don't run (after a failure
-or halt) aren't. A retried scenario calls the wrapper once per step per
-attempt.
-
-To wrap only some features, pass the wrapper to the
-`Cucumber.compile_features!/1` call that compiles them. The option wins
-over the config, and `step_wrapper: nil` turns it off:
+```gherkin
+# test/features/checkout.feature
+@ui
+Feature: Checkout
+  Scenario: Missing receipt
+    Given I open checkout
+    Then I see a receipt
+```
 
 ```elixir
-Cucumber.compile_features!(
-  features: ["test/browser/**/*.feature"],
-  step_wrapper: {MyApp.CucumberSteps, :wrap}
-)
+# test/features/step_definitions/checkout.exs
+defmodule CheckoutSteps do
+  use Cucumber.StepDefinition
+  import ExUnit.Assertions
+  alias Playwright.Page
+
+  step "I open checkout", %{page: page} do
+    Page.set_content!(page, "<title>Checkout</title>")
+    :ok
+  end
+
+  step "I see a receipt", %{page: page} do
+    assert Page.title!(page) == "Receipt"
+    :ok
+  end
+end
+```
+
+Run the deliberately failing test and read the step titles and errors
+from Playwright's report:
+
+```sh
+PLAYWRIGHT_JSON_OUTPUT_FILE=report.json mix test test/checkout_test.exs --formatter Playwright.Test.JSONFormatter
+jq -r '.. | objects | select(has("status") and has("steps")) | .steps[] | [.title, (.error.message // "passed")] | @tsv' report.json
+```
+
+```text
+Given I open checkout	passed
+Then I see a receipt	ExUnit.AssertionError: Assertion with == failed\ncode:  assert Page.title!(page) == "Receipt"\nleft:  "Checkout"\nright: "Receipt"
 ```
 
 ### Named Hooks
