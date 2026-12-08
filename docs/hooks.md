@@ -154,7 +154,9 @@ Call `run.()` exactly once, synchronously in the test process. It returns
 the updated context or `{:halted, status, reason, context}`, or raises if
 the step fails. The hook's return value is ignored. Rescuing a step error
 doesn't turn it into a pass. A missing, repeated, or wrong-process call
-fails the attempt without retrying.
+fails the attempt without retrying. The error identifies the hook by name,
+or by module and function if unnamed. Once the hook has finished, a saved
+`run` callback raises in its caller without changing the completed step.
 
 #### Playwright example
 

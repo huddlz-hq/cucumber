@@ -3,12 +3,18 @@ defmodule Cucumber.AroundStep do
 
   defmodule ContractError do
     @moduledoc false
-    defexception message: "around_step must call run exactly once in the test process"
+    defexception [:message]
+
+    @impl true
+    def exception({name, {module, function}}) do
+      hook = if name, do: inspect(name), else: Exception.format_mfa(module, function, 2)
+      %__MODULE__{message: "around_step #{hook} must call run exactly once in the test process"}
+    end
   end
 
   def run([], _context, body), do: body.()
 
-  def run([{_name, {module, function}} | rest], context, body) do
+  def run([{_name, {module, function}} = hook | rest], context, body) do
     owner = self()
     # A child can report a violation even if it rescues its own exception.
     calls = :atomics.new(1, [])
@@ -16,7 +22,7 @@ defmodule Cucumber.AroundStep do
     next = fn ->
       if self() != owner or :atomics.add_get(calls, 1, 1) != 1 do
         :atomics.put(calls, 1, 2)
-        raise ContractError
+        raise ContractError, hook
       end
 
       outcome = capture(fn -> run(rest, context, body) end)
@@ -25,19 +31,18 @@ defmodule Cucumber.AroundStep do
     end
 
     try do
-      hook = capture(fn -> apply(module, function, [context, next]) end)
+      hook_result = capture(fn -> apply(module, function, [context, next]) end)
+      call_count = :atomics.exchange(calls, 1, 2)
       result = Process.get(calls)
 
       cond do
-        :atomics.get(calls, 1) > 1 -> raise ContractError
+        call_count > 1 -> raise ContractError, hook
         match?({:raised, _, _, _}, result) -> complete(result)
-        match?({:raised, _, _, _}, hook) -> complete(hook)
-        is_nil(result) -> raise ContractError
+        match?({:raised, _, _, _}, hook_result) -> complete(hook_result)
+        is_nil(result) -> raise ContractError, hook
         true -> complete(result)
       end
     after
-      # An escaped callback must not execute a step after its hook returned.
-      :atomics.put(calls, 1, 2)
       Process.delete(calls)
     end
   end

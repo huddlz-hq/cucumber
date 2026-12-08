@@ -506,6 +506,7 @@ defmodule Cucumber.Runtime do
 
   defp prepare_context(context, args, step) do
     context
+    |> Map.drop([:datatable, :docstring, :docstring_media_type])
     |> Map.put(:args, args)
     |> add_datatable(step.datatable)
     |> add_docstring(step.docstring, step.docstring_media_type)

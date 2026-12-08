@@ -93,6 +93,50 @@ defmodule Cucumber.AroundStepTest do
     end
   end
 
+  defmodule PayloadHook do
+    use Cucumber.Hooks
+
+    around_step context, run do
+      Collector.record(Map.take(context, [:args, :datatable, :docstring, :docstring_media_type]))
+      run.()
+    end
+  end
+
+  test "each hook sees only the current step's table, docstring and media type" do
+    run =
+      run_feature(
+        ~S'''
+        Feature: Payloads
+          Scenario: Different inputs on consecutive steps
+            Given item 42
+              | name |
+              | pear |
+            And item 42
+              """text/plain
+              first
+              """
+            And item 42
+              """
+              second
+              """
+            Then done
+        ''',
+        steps: [Steps],
+        hooks: [PayloadHook]
+      )
+
+    assert run.failures == 0
+    assert [%{datatable: table} | rest] = run.events
+    assert table.raw == [["name"], ["pear"]]
+
+    assert rest == [
+             %{args: [42], docstring: "first", docstring_media_type: "text/plain"},
+             %{args: [42], docstring: "second"},
+             %{args: []},
+             :done
+           ]
+  end
+
   test "a rescued child-process call poisons a later owner call" do
     run =
       run_feature(
@@ -108,7 +152,7 @@ defmodule Cucumber.AroundStepTest do
 
     assert run.failures == 1
     assert run.events == [:child_rejected]
-    assert run.output =~ "exactly once in the test process"
+    assert run.output =~ "ChildHook.around_step_global/2 must call run exactly once"
   end
 
   defmodule RescuingHook do
@@ -130,7 +174,7 @@ defmodule Cucumber.AroundStepTest do
       :ok
     end
 
-    around_step "@twice", _context, run do
+    around_step "@twice", _context, run, name: "trace checkout" do
       run.()
 
       try do
@@ -163,6 +207,7 @@ defmodule Cucumber.AroundStepTest do
 
     assert run.failures == 2
     assert run.events == [:failed, :failed]
+    assert run.output =~ ~s(around_step "trace checkout" must call run exactly once)
   end
 
   test "a rescued step failure still fails and reruns the hook on retry" do
