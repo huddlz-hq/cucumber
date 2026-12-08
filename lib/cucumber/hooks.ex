@@ -240,7 +240,33 @@ defmodule Cucumber.Hooks do
     build_hook_ast(__CALLER__.module, :after_all, nil, opts[:name], context_var, block)
   end
 
-  defp build_hook_ast(caller_module, hook_type, tag, name, context_var, block) do
+  @doc """
+  Wraps a matched step body. Call `run.()` once in the test process.
+
+      around_step "@browser", context, run do
+        MyTracer.span(context.step.text, run)
+      end
+
+  Hooks enter in module and definition order and unwind in reverse.
+  """
+  defmacro around_step(context, run, do: block) do
+    build_hook_ast(__CALLER__.module, :around_step, nil, nil, context, block, [run])
+  end
+
+  defmacro around_step(tag, context, run, do: block) when is_binary(tag) do
+    build_hook_ast(__CALLER__.module, :around_step, tag, nil, context, block, [run])
+  end
+
+  defmacro around_step(context, run, opts, do: block) when is_list(opts) do
+    build_hook_ast(__CALLER__.module, :around_step, nil, opts[:name], context, block, [run])
+  end
+
+  defmacro around_step(tag, context, run, opts, do: block)
+           when is_binary(tag) and is_list(opts) do
+    build_hook_ast(__CALLER__.module, :around_step, tag, opts[:name], context, block, [run])
+  end
+
+  defp build_hook_ast(caller_module, hook_type, tag, name, context, block, extra_args \\ []) do
     validate_name!(hook_type, name)
     func_name = hook_func_name(hook_type, tag, name)
     defined = Module.get_attribute(caller_module, :cucumber_hook_names) || []
@@ -255,7 +281,7 @@ defmodule Cucumber.Hooks do
     Module.put_attribute(caller_module, :cucumber_hook_names, [func_name | defined])
 
     quote do
-      def unquote(func_name)(unquote(context_var)), do: unquote(block)
+      def unquote(func_name)(unquote(context), unquote_splicing(extra_args)), do: unquote(block)
 
       @cucumber_hooks {unquote(hook_type), unquote(tag), unquote(name),
                        {__MODULE__, unquote(func_name)}}
@@ -301,6 +327,7 @@ defmodule Cucumber.Hooks do
           :before_scenario
           | :after_scenario
           | :before_step
+          | :around_step
           | :after_step
           | :before_all
           | :after_all

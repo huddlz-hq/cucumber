@@ -141,6 +141,7 @@ defmodule Cucumber.Runtime do
   defp retryable_error?(%Cucumber.PendingStepError{}), do: false
   defp retryable_error?(%Cucumber.AmbiguousStepError{}), do: false
   defp retryable_error?(%Cucumber.BeforeAllError{}), do: false
+  defp retryable_error?(%Cucumber.AroundStep.ContractError{}), do: false
   defp retryable_error?(%Cucumber.StepError{failure_reason: :missing_step_definition}), do: false
   defp retryable_error?(_error), do: true
 
@@ -369,7 +370,10 @@ defmodule Cucumber.Runtime do
     do_execute_step(
       context,
       TestCase.pickle_test_step(step, step_registry),
-      %{test_case: %{before_step_hooks: [], after_step_hooks: []}, msg: nil}
+      %{
+        test_case: %{before_step_hooks: [], around_step_hooks: [], after_step_hooks: []},
+        msg: nil
+      }
     )
   end
 
@@ -428,17 +432,23 @@ defmodule Cucumber.Runtime do
         {status, reason, {:return, {:halted, status, reason, context}}}
 
       {:ok, context} ->
-        invoke_step(context, step, definition, test_case.after_step_hooks)
+        invoke_step(context, step, definition, test_case)
     end
   end
 
-  defp invoke_step(context, step, definition, after_hooks) do
-    result = apply(definition.module, definition.function, [context])
-    process_step_result(result, context)
+  defp invoke_step(context, step, definition, test_case) do
+    Cucumber.AroundStep.run(test_case.around_step_hooks, context, fn ->
+      result = apply(definition.module, definition.function, [context])
+      process_step_result(result, context)
+    end)
   catch
+    :error, %Cucumber.AroundStep.ContractError{} = error ->
+      Cucumber.Hooks.run_after_step_hooks(test_case.after_step_hooks, context, :failed)
+      step_error(:failed, error, scenario_stacktrace(context, step, __STACKTRACE__))
+
     kind, reason ->
       trace = __STACKTRACE__
-      Cucumber.Hooks.run_after_step_hooks(after_hooks, context, :failed)
+      Cucumber.Hooks.run_after_step_hooks(test_case.after_step_hooks, context, :failed)
 
       error =
         Cucumber.StepError.execution_failure(
@@ -453,11 +463,11 @@ defmodule Cucumber.Runtime do
        {:raise, :error, error, scenario_stacktrace(context, step, trace)}}
   else
     {:halted, status, reason, ctx} = outcome ->
-      Cucumber.Hooks.run_after_step_hooks(after_hooks, ctx, status)
+      Cucumber.Hooks.run_after_step_hooks(test_case.after_step_hooks, ctx, status)
       {status, reason, {:return, outcome}}
 
     ctx ->
-      Cucumber.Hooks.run_after_step_hooks(after_hooks, ctx, :passed)
+      Cucumber.Hooks.run_after_step_hooks(test_case.after_step_hooks, ctx, :passed)
       {:passed, nil, {:return, ctx}}
   end
 
@@ -496,6 +506,7 @@ defmodule Cucumber.Runtime do
 
   defp prepare_context(context, args, step) do
     context
+    |> Map.drop([:datatable, :docstring, :docstring_media_type])
     |> Map.put(:args, args)
     |> add_datatable(step.datatable)
     |> add_docstring(step.docstring, step.docstring_media_type)

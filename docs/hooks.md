@@ -143,6 +143,90 @@ after_step "@traced", context do
 end
 ```
 
+### Around a step
+
+`around_step` runs between `before_step` and `after_step`, around the
+matched step body. It receives the same context as the body. The first
+matching hook (module order, then definition order) is outermost.
+Background steps and each step executed on a retry follow the same order.
+
+Call `run.()` exactly once, synchronously in the test process. It returns
+the updated context or `{:halted, status, reason, context}`, or raises if
+the step fails. The hook's return value is ignored. Rescuing a step error
+doesn't turn it into a pass. A missing, repeated, or wrong-process call
+fails the attempt without retrying. The error identifies the hook by name,
+or by module and function if unnamed. Once the hook has finished, a saved
+`run` callback raises in its caller without changing the completed step.
+
+#### Playwright example
+
+This example uses `playwright_ex` and the `case_template` option from
+[PR #84](https://github.com/huddlz-hq/cucumber/pull/84). Include both
+changes in the Cucumber dependency. Add this test dependency to `mix.exs`:
+
+```elixir
+{:playwright, github: "ftes/playwright_ex", ref: "a23abea265afa1e926fa18ce01bbbde6798bed5e", only: :test}
+```
+
+Run `mix deps.get` and `MIX_ENV=test mix playwright.install chromium`.
+Start ExUnit in `test/test_helper.exs`. In `test/checkout_test.exs`, call
+`Cucumber.compile_features!(case_template: Playwright.Case)` to register
+the Playwright test and provide its `page` fixture. Use `@ui` for the
+feature tag: `@browser` would overwrite Playwright's `browser` fixture.
+
+```elixir
+# test/features/support/report.exs
+defmodule ReportHooks do
+  use Cucumber.Hooks
+  require Playwright.Test
+
+  around_step "@ui", %{step: step}, run do
+    Playwright.Test.step("#{step.keyword} #{step.text}", run)
+  end
+end
+```
+
+```gherkin
+# test/features/checkout.feature
+@ui
+Feature: Checkout
+  Scenario: Missing receipt
+    Given I open checkout
+    Then I see a receipt
+```
+
+```elixir
+# test/features/step_definitions/checkout.exs
+defmodule CheckoutSteps do
+  use Cucumber.StepDefinition
+  import ExUnit.Assertions
+  alias Playwright.Page
+
+  step "I open checkout", %{page: page} do
+    Page.set_content!(page, "<title>Checkout</title>")
+    :ok
+  end
+
+  step "I see a receipt", %{page: page} do
+    assert Page.title!(page) == "Receipt"
+    :ok
+  end
+end
+```
+
+Run the deliberately failing test and read the step titles and errors
+from Playwright's report:
+
+```sh
+PLAYWRIGHT_JSON_OUTPUT_FILE=report.json mix test test/checkout_test.exs --formatter Playwright.Test.JSONFormatter
+jq -r '.. | objects | select(has("status") and has("steps")) | .steps[] | [.title, (.error.message // "passed")] | @tsv' report.json
+```
+
+```text
+Given I open checkout	passed
+Then I see a receipt	ExUnit.AssertionError: Assertion with == failed\ncode:  assert Page.title!(page) == "Receipt"\nleft:  "Checkout"\nright: "Receipt"
+```
+
 ### Named Hooks
 
 Any hook can be given a `name:`, which appears in failure output. Names
