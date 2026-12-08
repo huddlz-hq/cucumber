@@ -168,8 +168,8 @@ defmodule Cucumber.Compiler do
         end
       end
 
-    # Compile the module
-    [{^module_name, _}] = Code.compile_quoted(ast, feature.file)
+    compiled = Code.compile_quoted(ast, feature.file)
+    {^module_name, _} = List.keyfind(compiled, module_name, 0)
     module_name
   end
 

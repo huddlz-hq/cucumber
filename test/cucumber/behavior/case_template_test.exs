@@ -35,6 +35,27 @@ defmodule Cucumber.Behavior.CaseTemplateTest do
           result = unquote(block)
           Collector.record(:template_test_end)
           result
+        rescue
+          error ->
+            Collector.record(:template_test_failure)
+            reraise error, __STACKTRACE__
+        end
+      end
+    end
+  end
+
+  defmodule NestedFixtureCase do
+    use ExUnit.CaseTemplate
+
+    using do
+      quote do
+        defmodule Fixture do
+          def value, do: :from_fixture
+        end
+
+        setup do
+          Collector.record(Fixture.value())
+          :ok
         end
       end
     end
@@ -46,6 +67,11 @@ defmodule Cucumber.Behavior.CaseTemplateTest do
     step "a step reads the template's setup", context do
       Collector.record({:step, Map.get(context, :from_template)})
       :ok
+    end
+
+    step "a step that always fails", _context do
+      Collector.record(:failed_attempt)
+      raise "step failed"
     end
 
     step "a step that passes the second time", _context do
@@ -159,6 +185,38 @@ defmodule Cucumber.Behavior.CaseTemplateTest do
              :second_time,
              :template_test_end
            ]
+  end
+
+  test "the template's test wrapper observes the final failure once after retries" do
+    run =
+      run(
+        """
+        Feature: case template retries
+          @retry-1
+          Scenario: never passes
+            Given a step that always fails
+        """,
+        steps: [Steps],
+        case_template: FeatureCase
+      )
+
+    assert run.failures == 1
+
+    assert run.events == [
+             :template_setup,
+             :template_test_start,
+             :failed_attempt,
+             :failed_attempt,
+             :template_test_failure
+           ]
+  end
+
+  test "compile_features!/1 returns the feature module when the template defines a fixture" do
+    [feature] = compile_and_run(NestedFixtureCase, [])
+    purge_on_exit([Module.concat(feature, Fixture)])
+
+    assert function_exported?(feature, :__cucumber_runtime__, 0)
+    assert Collector.events() == [:from_fixture]
   end
 
   test "the template receives the feature's async flag" do
