@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The optional Igniter dependency accepts any 0.x release from 0.8.0 (`~> 0.8`, previously `~> 0.8.3`). Projects that resolve Igniter 0.9 can now depend on Cucumber, and later 0.x releases no longer need a Cucumber release first.
+
 ## v1.2.0 (2026-11-24)
 
 ### Fixed
